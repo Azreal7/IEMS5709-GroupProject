@@ -1,0 +1,17 @@
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+db.sqlite3
+.env
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Tooling
+.pytest_cache/
+.coverage

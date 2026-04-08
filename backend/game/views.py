@@ -1,0 +1,135 @@
+import json
+
+from django.http import JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods
+
+from .engine import (
+    BLACK,
+    RED,
+    InvalidMove,
+    apply_checked_move,
+    apply_move,
+    initial_board,
+    legal_moves,
+    other,
+    serialize_game,
+    status_after_move,
+)
+from .llm import choose_ai_move
+from .models import GameSession
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def create_game(request):
+    game = GameSession.objects.create(board=initial_board(), turn=RED, status="playing", winner="", history=[])
+    return JsonResponse(serialize_game(game), status=201)
+
+
+@require_http_methods(["GET"])
+def get_game(request, game_id):
+    game = get_session(game_id)
+    return JsonResponse(serialize_game(game))
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def player_move(request, game_id):
+    game = get_session(game_id)
+    if game.status != "playing":
+        return error("棋局已经结束", 400)
+    if game.turn != RED:
+        return error("当前不是红方回合", 400)
+    payload = read_json(request)
+    try:
+        board, move = apply_checked_move(game.board, RED, payload.get("from", {}), payload.get("to", {}))
+    except InvalidMove as exc:
+        return error(str(exc), 400)
+
+    game.board = board
+    game.turn = BLACK
+    game.status, game.winner = status_after_move(game.board, game.turn)
+    append_history(game, move, RED, "human", "")
+    game.save()
+    return JsonResponse({"game": serialize_game(game), "move": move})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def ai_move(request, game_id):
+    game = get_session(game_id)
+    if game.status != "playing":
+        return error("棋局已经结束", 400)
+    if game.turn != BLACK:
+        return error("当前不是黑方回合", 400)
+
+    moves = legal_moves(game.board, BLACK)
+    move, reason = choose_ai_move(game.board, moves)
+    if not move:
+        game.status = "ended"
+        game.winner = RED
+        game.save()
+        return JsonResponse({"game": serialize_game(game), "reason": reason})
+
+    game.board = apply_move(game.board, move)
+    game.turn = other(BLACK)
+    game.status, game.winner = status_after_move(game.board, game.turn)
+    append_history(game, move, BLACK, "ai", reason)
+    game.save()
+    return JsonResponse({"game": serialize_game(game), "move": move, "reason": reason})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def undo_round(request, game_id):
+    game = get_session(game_id)
+    if len(game.history) < 1:
+        return error("没有可以撤销的走法", 400)
+    history = list(game.history)
+    steps = 2 if len(history) >= 2 and history[-1]["actor"] == "ai" else 1
+    for _ in range(steps):
+        history.pop()
+    rebuilt = initial_board()
+    turn = RED
+    status = "playing"
+    winner = ""
+    for item in history:
+        rebuilt = apply_move(rebuilt, item["move"])
+        turn = other(item["color"])
+        status, winner = status_after_move(rebuilt, turn)
+    game.board = rebuilt
+    game.turn = turn
+    game.status = status
+    game.winner = winner
+    game.history = history
+    game.save()
+    return JsonResponse(serialize_game(game))
+
+
+def append_history(game, move, color, actor, reason):
+    game.history = list(game.history) + [
+        {
+            "color": color,
+            "actor": actor,
+            "move": move,
+            "reason": reason,
+        }
+    ]
+
+
+def read_json(request):
+    if not request.body:
+        return {}
+    try:
+        return json.loads(request.body.decode("utf-8"))
+    except json.JSONDecodeError:
+        return {}
+
+
+def get_session(game_id):
+    return GameSession.objects.get(id=game_id)
+
+
+def error(message, status):
+    return JsonResponse({"error": message}, status=status)
