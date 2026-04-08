@@ -25,6 +25,7 @@ type Move = {
   captured: Piece | null;
   notation: string;
   scoreHint: number;
+  givesCheck: boolean;
 };
 
 type Position = {
@@ -161,6 +162,13 @@ function App() {
         </div>
 
         <div className="board" aria-label="中国象棋棋盘">
+          <div className="grid-lines" aria-hidden="true" />
+          <svg className="palace-lines" viewBox="0 0 8 9" preserveAspectRatio="none" aria-hidden="true">
+            <line x1="3" y1="0" x2="5" y2="2" />
+            <line x1="5" y1="0" x2="3" y2="2" />
+            <line x1="3" y1="7" x2="5" y2="9" />
+            <line x1="5" y1="7" x2="3" y2="9" />
+          </svg>
           <div className="river">楚河　汉界</div>
           {rows.map((row) =>
             cols.map((col) => {
@@ -171,7 +179,7 @@ function App() {
                 <button
                   key={`${row}-${col}`}
                   className={`cell ${isSelected ? "selected" : ""} ${isTarget ? "target" : ""}`}
-                  style={{ gridRow: row + 1, gridColumn: col + 1 }}
+                  style={{ "--row": row, "--col": col } as React.CSSProperties}
                   onClick={() => onCellClick(row, col)}
                   aria-label={`第 ${row} 行第 ${col} 列`}
                 >
@@ -190,7 +198,7 @@ function App() {
           {game?.history.length ? (
             game.history.map((item, index) => (
               <li key={`${item.move.id}-${index}`}>
-                <span>{item.color === "red" ? "红" : "黑"}</span>
+                <span className={`history-side ${item.color}`}>{item.color === "red" ? "红" : "黑"}</span>
                 {item.move.notation}
                 {item.reason && <small>{item.reason}</small>}
               </li>

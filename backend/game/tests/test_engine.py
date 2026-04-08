@@ -1,6 +1,7 @@
 from django.test import TestCase
 
 from game.engine import BLACK, RED, apply_checked_move, initial_board, legal_moves
+from game.llm import fallback_move, safe_reason
 
 
 class EngineTests(TestCase):
@@ -29,3 +30,48 @@ class EngineTests(TestCase):
 
     def test_black_has_legal_moves(self):
         self.assertGreater(len(legal_moves(initial_board(), BLACK)), 0)
+
+    def test_black_cannon_capture_horse_is_not_check_when_two_pieces_block_rank(self):
+        moves = legal_moves(initial_board(), BLACK)
+        move = next(
+            item
+            for item in moves
+            if item["piece"]["id"] == "b-cannon-left" and item["to"] == {"row": 9, "col": 1}
+        )
+        self.assertEqual(move["captured"]["id"], "r-horse-left")
+        self.assertFalse(move["givesCheck"])
+
+    def test_black_cannon_capture_horse_is_bad_trade_when_rook_recaptures(self):
+        moves = legal_moves(initial_board(), BLACK)
+        move = next(
+            item
+            for item in moves
+            if item["piece"]["id"] == "b-cannon-left" and item["to"] == {"row": 9, "col": 1}
+        )
+
+        self.assertTrue(move["canBeRecaptured"])
+        self.assertEqual(move["bestRecapture"]["piece"]["id"], "r-rook-left")
+        self.assertEqual(move["capturedValue"], 40)
+        self.assertEqual(move["recaptureLoss"], 45)
+        self.assertEqual(move["netTrade"], -5)
+        self.assertTrue(move["isLikelyBadTrade"])
+        self.assertLessEqual(move["scoreHint"], 0)
+
+    def test_fallback_does_not_choose_bad_cannon_horse_trade(self):
+        moves = legal_moves(initial_board(), BLACK)
+        move = fallback_move(moves)
+
+        self.assertNotEqual(move["id"], "b-cannon-left:2,1->9,1")
+
+    def test_safe_reason_rewrites_false_material_gain_claim(self):
+        moves = legal_moves(initial_board(), BLACK)
+        move = next(
+            item
+            for item in moves
+            if item["piece"]["id"] == "b-cannon-left" and item["to"] == {"row": 9, "col": 1}
+        )
+
+        reason = safe_reason(move, "吃掉红马，净赚子力。")
+
+        self.assertIn("净交换不占优", reason)
+        self.assertIn("反吃", reason)

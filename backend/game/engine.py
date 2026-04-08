@@ -77,6 +77,10 @@ def serialize_game(game):
 
 
 def legal_moves(board, color):
+    return _legal_moves(board, color, include_tactics=True)
+
+
+def _legal_moves(board, color, include_tactics):
     moves = []
     for piece in [p for p in board if p["color"] == color]:
         for row, col in pseudo_targets(board, piece):
@@ -84,6 +88,9 @@ def legal_moves(board, color):
             move = build_move(board, piece, row, col, target)
             next_board = apply_move(board, move)
             if not in_check(next_board, color):
+                move["givesCheck"] = in_check(next_board, other(color))
+                if include_tactics:
+                    add_tactical_metadata(next_board, move)
                 moves.append(move)
     return moves
 
@@ -143,7 +150,38 @@ def build_move(board, piece, row, col, target=None):
         "captured": public_piece(captured) if captured else None,
         "notation": notation(piece, row, col, captured),
         "scoreHint": move_score(piece, row, col, captured),
+        "capturedValue": piece_value(captured),
+        "movingValue": piece_value(piece),
+        "canBeRecaptured": False,
+        "recaptureLoss": 0,
+        "netTrade": piece_value(captured),
+        "isLikelyBadTrade": False,
+        "bestRecapture": None,
     }
+
+
+def add_tactical_metadata(next_board, move):
+    moved_piece = piece_at(next_board, move["to"]["row"], move["to"]["col"])
+    if not moved_piece:
+        return
+    recaptures = [
+        reply
+        for reply in _legal_moves(next_board, other(moved_piece["color"]), include_tactics=False)
+        if reply.get("captured") and reply["captured"]["id"] == moved_piece["id"]
+    ]
+    captured_value = move["capturedValue"]
+    moving_value = move["movingValue"]
+    best_recapture = sorted(recaptures, key=lambda reply: (reply["piece"]["id"], reply["id"]))[0] if recaptures else None
+    can_be_recaptured = bool(best_recapture)
+    net_trade = captured_value - moving_value if can_be_recaptured else captured_value
+    is_bad_trade = can_be_recaptured and net_trade <= 0 and not move.get("givesCheck", False)
+
+    move["canBeRecaptured"] = can_be_recaptured
+    move["recaptureLoss"] = moving_value if can_be_recaptured else 0
+    move["netTrade"] = net_trade
+    move["isLikelyBadTrade"] = is_bad_trade
+    move["bestRecapture"] = summarize_recapture(best_recapture) if best_recapture else None
+    move["scoreHint"] = tactical_score(move)
 
 
 def pseudo_targets(board, piece):
@@ -332,3 +370,32 @@ def move_score(piece, row, col, captured):
     if piece["type"] == "soldier":
         score += 1
     return score
+
+
+def tactical_score(move):
+    score = move["netTrade"]
+    if move.get("isLikelyBadTrade"):
+        score -= 30
+    if move.get("givesCheck"):
+        score += 12
+    if move["piece"]["type"] in ("horse", "rook", "cannon") and 3 <= move["to"]["col"] <= 5:
+        score += 2
+    if move["piece"]["type"] == "soldier":
+        score += 1
+    return score
+
+
+def piece_value(piece):
+    if not piece:
+        return 0
+    return PIECE_VALUES.get(piece["type"], 0)
+
+
+def summarize_recapture(move):
+    return {
+        "id": move["id"],
+        "piece": move["piece"],
+        "from": move["from"],
+        "to": move["to"],
+        "notation": move["notation"],
+    }

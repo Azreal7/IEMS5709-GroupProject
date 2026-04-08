@@ -84,30 +84,49 @@ h2 {
 }
 
 .board {
+  --board-pad: 36px;
+  --cell-x: calc((100% - (2 * var(--board-pad))) / 8);
+  --cell-y: calc((100% - (2 * var(--board-pad))) / 9);
   position: relative;
-  display: grid;
-  grid-template-columns: repeat(9, minmax(30px, 1fr));
-  grid-template-rows: repeat(10, minmax(30px, 1fr));
-  aspect-ratio: 9 / 10;
+  aspect-ratio: 8 / 9;
   width: min(100%, 680px);
   margin: 0 auto;
-  padding: 10px;
   border-radius: 8px;
-  background:
-    linear-gradient(#805026, #805026) 50% 10% / calc(100% - 78px) 2px no-repeat,
-    linear-gradient(#805026, #805026) 50% 90% / calc(100% - 78px) 2px no-repeat,
-    repeating-linear-gradient(to right, transparent 0 calc(12.5% - 1px), #805026 calc(12.5% - 1px) 12.5%),
-    repeating-linear-gradient(to bottom, transparent 0 calc(11.111% - 1px), #805026 calc(11.111% - 1px) 11.111%),
-    #d49a51;
+  background: #d49a51;
   border: 3px solid #6f421d;
+}
+
+.grid-lines,
+.palace-lines {
+  position: absolute;
+  inset: var(--board-pad);
+  pointer-events: none;
+}
+
+.grid-lines {
+  background:
+    linear-gradient(#805026, #805026) left 0 top 0 / 100% 2px no-repeat,
+    linear-gradient(#805026, #805026) left 0 bottom 0 / 100% 2px no-repeat,
+    repeating-linear-gradient(to right, #805026 0 2px, transparent 2px calc(12.5%)),
+    repeating-linear-gradient(to bottom, #805026 0 2px, transparent 2px calc(100% / 9));
+}
+
+.palace-lines {
+  z-index: 0;
+}
+
+.palace-lines line {
+  stroke: #805026;
+  stroke-width: 0.03;
+  vector-effect: non-scaling-stroke;
 }
 
 .river {
   position: absolute;
-  left: 12%;
-  right: 12%;
-  top: 45.5%;
-  height: 9%;
+  left: var(--board-pad);
+  right: var(--board-pad);
+  top: calc(var(--board-pad) + (4 * var(--cell-y)) + 1px);
+  height: calc(var(--cell-y) - 2px);
   display: grid;
   place-items: center;
   color: #6f421d;
@@ -118,7 +137,12 @@ h2 {
 }
 
 .cell {
-  position: relative;
+  position: absolute;
+  left: calc(var(--board-pad) + (var(--col) * var(--cell-x)));
+  top: calc(var(--board-pad) + (var(--row) * var(--cell-y)));
+  width: min(58px, calc(var(--cell-x) * 0.86));
+  height: min(58px, calc(var(--cell-y) * 0.86));
+  transform: translate(-50%, -50%);
   z-index: 1;
   border: 0;
   background: transparent;
@@ -143,8 +167,8 @@ h2 {
 }
 
 .piece {
-  width: min(52px, 82%);
-  height: min(52px, 82%);
+  width: 100%;
+  height: 100%;
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -181,7 +205,7 @@ h2 {
   line-height: 1.45;
 }
 
-.history span {
+.history-side {
   display: inline-grid;
   place-items: center;
   width: 24px;
@@ -191,6 +215,14 @@ h2 {
   background: #1f2937;
   color: white;
   font-size: 13px;
+}
+
+.history-side.red {
+  background: #b91c1c;
+}
+
+.history-side.black {
+  background: #111827;
 }
 
 .history small {
@@ -217,5 +249,9 @@ h2 {
   .piece {
     font-size: 18px;
     border-width: 2px;
+  }
+
+  .board {
+    --board-pad: 26px;
   }
 }
