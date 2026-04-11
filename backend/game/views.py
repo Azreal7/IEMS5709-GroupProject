@@ -10,8 +10,9 @@ from .engine import (
     InvalidMove,
     apply_checked_move,
     apply_move,
-    initial_board,
+    create_game_state,
     legal_moves,
+    list_presets,
     other,
     serialize_game,
     status_after_move,
@@ -23,8 +24,21 @@ from .models import GameSession
 @csrf_exempt
 @require_http_methods(["POST"])
 def create_game(request):
-    game = GameSession.objects.create(board=initial_board(), turn=RED, status="playing", winner="", history=[])
+    payload = read_json(request)
+    state = create_game_state(payload.get("preset", "standard"))
+    game = GameSession.objects.create(
+        board=state["board"],
+        turn=state["turn"],
+        status=state["status"],
+        winner=state["winner"],
+        history=state["history"],
+    )
     return JsonResponse(serialize_game(game), status=201)
+
+
+@require_http_methods(["GET"])
+def get_presets(request):
+    return JsonResponse({"presets": list_presets()})
 
 
 @require_http_methods(["GET"])

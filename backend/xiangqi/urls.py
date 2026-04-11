@@ -5,6 +5,7 @@ from game import views
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    path("api/presets/", views.get_presets, name="get-presets"),
     path("api/games/", views.create_game, name="create-game"),
     path("api/games/<int:game_id>/", views.get_game, name="get-game"),
     path("api/games/<int:game_id>/moves/", views.player_move, name="player-move"),
