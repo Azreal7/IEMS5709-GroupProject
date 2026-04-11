@@ -4,6 +4,8 @@ import logging
 from django.conf import settings
 from openai import APIStatusError, OpenAI
 
+from .rag import reference_titles, render_context, retrieve
+
 logger = logging.getLogger(__name__)
 
 
@@ -17,36 +19,85 @@ MOVE_SCHEMA = {
     "required": ["move_id", "reason"],
 }
 
+COACH_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "summary": {"type": "string"},
+        "tips": {
+            "type": "array",
+            "items": {"type": "string"},
+        },
+    },
+    "required": ["summary", "tips"],
+}
 
-def choose_ai_move(board, legal_moves):
+
+def choose_ai_move(board, legal_moves, history=None):
     if not legal_moves:
-        return None, "黑方没有合法走法"
+        return None, "黑方没有合法走法", []
+    rag_chunks = retrieve(build_retrieval_query(board, legal_moves, history or []))
+    rag_context = render_context(rag_chunks)
+    rag_refs = reference_titles(rag_chunks)
     if not settings.OPENAI_API_KEY:
-        return fallback_move(legal_moves), "未配置 OPENAI_API_KEY，使用本地 fallback"
+        return fallback_move(legal_moves), local_reason(legal_moves, rag_refs), rag_refs
 
-    prompt = build_prompt(board, legal_moves)
+    prompt = build_prompt(board, legal_moves, rag_context)
     for attempt in range(3):
         try:
             result = call_llm(prompt)
             move = move_by_id(legal_moves, result.get("move_id", ""))
             if move:
-                return move, safe_reason(move, result.get("reason", "LLM 选择合法走法"))
+                return move, safe_reason(move, result.get("reason", "LLM 选择合法走法")), rag_refs
             logger.warning("LLM returned illegal move_id on attempt %s: %s", attempt + 1, result)
         except Exception as exc:
             logger.warning("LLM move attempt %s failed after all API modes: %s", attempt + 1, describe_error(exc))
 
-    return fallback_move(legal_moves), "LLM 未返回合法走法，使用本地 fallback"
+    return fallback_move(legal_moves), local_reason(legal_moves, rag_refs), rag_refs
 
 
-def call_llm(prompt):
+def coach_position(board, legal_moves, history=None):
+    history = history or []
+    rag_chunks = retrieve(build_retrieval_query(board, legal_moves, history))
+    references = reference_titles(rag_chunks)
+    rag_context = render_context(rag_chunks)
+    latest = history[-1] if history else None
+
+    if not settings.OPENAI_API_KEY:
+        return local_coaching(board, legal_moves, latest, rag_chunks)
+
+    prompt = build_coach_prompt(board, legal_moves, latest, rag_context)
+    for attempt in range(2):
+        try:
+            result = call_llm(
+                prompt,
+                schema=COACH_SCHEMA,
+                schema_name="xiangqi_coach",
+                system_text="你是中国象棋残局教练。你要根据局面和检索到的知识给出简短、具体、能落到当前棋局的讲解。",
+            )
+            summary = (result.get("summary") or "").strip()
+            tips = [item.strip() for item in result.get("tips", []) if item.strip()]
+            if summary:
+                return {
+                    "summary": summary,
+                    "tips": tips[:3],
+                    "references": references,
+                }
+        except Exception as exc:
+            logger.warning("LLM coach attempt %s failed: %s", attempt + 1, describe_error(exc))
+
+    return local_coaching(board, legal_moves, latest, rag_chunks)
+
+
+def call_llm(prompt, schema=MOVE_SCHEMA, schema_name="xiangqi_move", system_text=None):
     try:
-        return call_responses_api(prompt)
+        return call_responses_api(prompt, schema=schema, schema_name=schema_name, system_text=system_text)
     except Exception as exc:
         logger.warning("Responses API failed, trying Chat Completions fallback: %s", describe_error(exc))
-        return call_chat_completions_api(prompt)
+        return call_chat_completions_api(prompt, schema=schema, system_text=system_text)
 
 
-def call_responses_api(prompt):
+def call_responses_api(prompt, schema, schema_name, system_text):
     client = OpenAI(
         api_key=settings.OPENAI_API_KEY,
         base_url=settings.OPENAI_BASE_URL or None,
@@ -56,15 +107,15 @@ def call_responses_api(prompt):
         input=[
             {
                 "role": "system",
-                "content": "你是中国象棋黑方 AI。你只能从用户给出的 legal_moves 中选择一步。",
+                "content": system_text or "你是中国象棋黑方 AI。你只能从用户给出的 legal_moves 中选择一步。",
             },
             {"role": "user", "content": prompt},
         ],
         text={
             "format": {
                 "type": "json_schema",
-                "name": "xiangqi_move",
-                "schema": MOVE_SCHEMA,
+                "name": schema_name,
+                "schema": schema,
                 "strict": True,
             }
         },
@@ -75,19 +126,23 @@ def call_responses_api(prompt):
     return json.loads(text)
 
 
-def call_chat_completions_api(prompt):
+def call_chat_completions_api(prompt, schema, system_text):
     client = OpenAI(
         api_key=settings.OPENAI_API_KEY,
         base_url=settings.OPENAI_BASE_URL or None,
     )
+    if schema is MOVE_SCHEMA:
+        fallback_instruction = "只输出 JSON：{\"move_id\":\"...\",\"reason\":\"...\"}。"
+    else:
+        fallback_instruction = "只输出 JSON：{\"summary\":\"...\",\"tips\":[\"...\",\"...\"]}。"
     response = client.chat.completions.create(
         model=settings.OPENAI_MODEL,
         messages=[
             {
                 "role": "system",
                 "content": (
-                    "你是中国象棋黑方 AI。你只能从用户给出的 legal_moves 中选择一步。"
-                    "只输出 JSON：{\"move_id\":\"...\",\"reason\":\"...\"}。"
+                    (system_text or "你是中国象棋黑方 AI。你只能从用户给出的 legal_moves 中选择一步。")
+                    + fallback_instruction
                 ),
             },
             {"role": "user", "content": prompt},
@@ -97,7 +152,7 @@ def call_chat_completions_api(prompt):
     return json.loads(response.choices[0].message.content or "{}")
 
 
-def build_prompt(board, legal_moves):
+def build_prompt(board, legal_moves, rag_context=""):
     compact_board = [
         {
             "id": piece["id"],
@@ -154,8 +209,45 @@ def build_prompt(board, legal_moves):
         "\n"
         "如果多个候选步看起来都能进攻，优先选择更不容易被反吃、净损失更小、局面更稳的一步。\n"
         "请返回符合 schema 的 JSON。\n\n"
+        f"retrieved_knowledge = {rag_context or '无'}\n\n"
         f"board = {json.dumps(compact_board, ensure_ascii=False)}\n\n"
         f"legal_moves = {json.dumps(compact_moves, ensure_ascii=False)}"
+    )
+
+
+def build_coach_prompt(board, legal_moves, latest, rag_context):
+    compact_board = [
+        {
+            "piece": piece["label"],
+            "color": piece["color"],
+            "type": piece["type"],
+            "row": piece["row"],
+            "col": piece["col"],
+        }
+        for piece in board
+    ]
+    compact_moves = [
+        {
+            "notation": move["notation"],
+            "piece": move["piece"]["label"],
+            "to": move["to"],
+            "captured": move["captured"]["label"] if move["captured"] else None,
+            "gives_check": move.get("givesCheck", False),
+            "score_hint": move.get("scoreHint", 0),
+        }
+        for move in legal_moves[:12]
+    ]
+    latest_text = "暂无最近一步"
+    if latest:
+        latest_text = f"{latest['color']}方走了{latest['move']['notation']}，说明：{latest.get('reason') or '无'}"
+    return (
+        "你要给玩家做残局教学讲解。输出一个 summary 和最多 3 条 tips。\n"
+        "summary 要点出当前局面的主要技巧主题；tips 要具体，最好能落到当前一步、子力协同或风险控制。\n"
+        "不要杜撰胜负结论，不要脱离给定局面泛泛谈理论。\n\n"
+        f"retrieved_knowledge = {rag_context or '无'}\n\n"
+        f"latest_move = {latest_text}\n\n"
+        f"board = {json.dumps(compact_board, ensure_ascii=False)}\n\n"
+        f"candidate_moves = {json.dumps(compact_moves, ensure_ascii=False)}"
     )
 
 
@@ -209,3 +301,57 @@ def describe_error(exc):
     if isinstance(exc, APIStatusError):
         return f"{exc.status_code} {exc.message}"
     return str(exc)
+
+
+def build_retrieval_query(board, legal_moves, history):
+    piece_summary = ",".join(f"{piece['color']}-{piece['type']}" for piece in board)
+    move_summary = "；".join(
+        f"{move['notation']}|将军={move.get('givesCheck', False)}|净交换={move.get('netTrade', 0)}"
+        for move in legal_moves[:8]
+    )
+    history_summary = "；".join(
+        f"{item['color']}:{item['move']['notation']}" for item in history[-4:]
+    )
+    return (
+        "中国象棋残局技巧检索\n"
+        f"棋子分布：{piece_summary}\n"
+        f"候选步：{move_summary}\n"
+        f"最近走法：{history_summary or '无'}"
+    )
+
+
+def local_reason(legal_moves, rag_refs):
+    move = fallback_move(legal_moves)
+    if move.get("captured") and move.get("netTrade", 0) > 0:
+        base = f"本地 fallback 选择 {move['notation']}，争取有利交换。"
+    elif move.get("givesCheck", False):
+        base = f"本地 fallback 选择 {move['notation']}，在不明显亏损的前提下保持先手。"
+    else:
+        base = f"本地 fallback 选择 {move['notation']}，优先稳健保子。"
+    if rag_refs:
+        return f"{base} 参考知识：{rag_refs[0]}。"
+    return base
+
+
+def local_coaching(board, legal_moves, latest, rag_chunks):
+    references = reference_titles(rag_chunks)
+    safe_moves = [move for move in legal_moves if not move.get("isLikelyBadTrade", False)]
+    summary = "当前局面应优先稳住子力，再寻找连续先手。"
+    if latest:
+        summary = f"最近一步是{latest['move']['notation']}，接下来应围绕子力协同和风险控制继续组织。"
+    if references:
+        summary = f"{summary} 可参考：{'、'.join(references[:2])}。"
+
+    tips = []
+    if safe_moves:
+        tips.append("优先选择不容易被立即反吃的着法，先把净亏损步排除。")
+    if any(move.get("givesCheck", False) for move in legal_moves):
+        tips.append("若能在不亏子的前提下将军，再考虑用将军逼缩对方将位。")
+    if references:
+        tips.append(f"结合知识库主题“{references[0]}”观察当前局面的控将、协同或卡位机会。")
+
+    return {
+        "summary": summary,
+        "tips": tips[:3],
+        "references": references,
+    }

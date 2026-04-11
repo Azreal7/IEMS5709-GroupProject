@@ -40,6 +40,12 @@ type HistoryItem = {
   reason: string;
 };
 
+type CoachResponse = {
+  summary: string;
+  tips: string[];
+  references: string[];
+};
+
 type Game = {
   id: number;
   board: Piece[];
@@ -64,6 +70,8 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [presets, setPresets] = useState<Preset[]>([]);
   const [selectedPreset, setSelectedPreset] = useState("standard");
+  const [coach, setCoach] = useState<CoachResponse | null>(null);
+  const [latestReferences, setLatestReferences] = useState<string[]>([]);
 
   useEffect(() => {
     void loadPresets();
@@ -80,6 +88,8 @@ function App() {
   async function createGame() {
     setBusy(true);
     setSelected(null);
+    setCoach(null);
+    setLatestReferences([]);
     try {
       const next = await request<Game>("/api/games/", {
         method: "POST",
@@ -110,6 +120,7 @@ function App() {
     }
     setBusy(true);
     setSelected(null);
+    setCoach(null);
     try {
       const playerResult = await request<{ game: Game; move: Move }>(`/api/games/${game.id}/moves/`, {
         method: "POST",
@@ -121,10 +132,11 @@ function App() {
         return;
       }
       setMessage("黑方 AI 思考中...");
-      const aiResult = await request<{ game: Game; move?: Move; reason?: string }>(`/api/games/${game.id}/ai-move/`, {
+      const aiResult = await request<{ game: Game; move?: Move; reason?: string; ragReferences?: string[] }>(`/api/games/${game.id}/ai-move/`, {
         method: "POST",
       });
       setGame(aiResult.game);
+      setLatestReferences(aiResult.ragReferences ?? []);
       setMessage(aiResult.move ? `黑方：${aiResult.move.notation}。${aiResult.reason ?? ""}` : aiResult.reason ?? "黑方无棋可走。");
     } catch (error) {
       setMessage(toMessage(error));
@@ -139,10 +151,28 @@ function App() {
     }
     setBusy(true);
     setSelected(null);
+    setCoach(null);
     try {
       const next = await request<Game>(`/api/games/${game.id}/undo/`, { method: "POST" });
       setGame(next);
+      setLatestReferences([]);
       setMessage("已悔棋。");
+    } catch (error) {
+      setMessage(toMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function requestCoach() {
+    if (!game || busy) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await request<CoachResponse>(`/api/games/${game.id}/coach/`, { method: "POST" });
+      setCoach(result);
+      setMessage("已生成当前局面讲解。");
     } catch (error) {
       setMessage(toMessage(error));
     } finally {
@@ -274,20 +304,51 @@ function App() {
           </button>
         </section>
 
-        <h2>走法记录</h2>
-        <ol className="history">
-          {game?.history.length ? (
-            game.history.map((item, index) => (
-              <li key={`${item.move.id}-${index}`}>
-                <span className={`history-side ${item.color}`}>{item.color === "red" ? "红" : "黑"}</span>
-                {item.move.notation}
-                {item.reason && <small>{item.reason}</small>}
-              </li>
-            ))
-          ) : (
-            <li>暂无走法。</li>
+        <section className="coach-panel">
+          <div className="coach-header">
+            <h2>技巧讲解</h2>
+            <button className="coach-button" onClick={requestCoach} disabled={!game || busy}>
+              讲解当前局面
+            </button>
+          </div>
+          {latestReferences.length > 0 && (
+            <p className="coach-references">AI 参考：{latestReferences.join("、")}</p>
           )}
-        </ol>
+          {coach ? (
+            <div className="coach-content">
+              <p className="coach-summary">{coach.summary}</p>
+              {coach.tips.length > 0 && (
+                <ul className="coach-tips">
+                  {coach.tips.map((tip, index) => (
+                    <li key={`${tip}-${index}`}>{tip}</li>
+                  ))}
+                </ul>
+              )}
+              {coach.references.length > 0 && (
+                <p className="coach-references">知识来源：{coach.references.join("、")}</p>
+              )}
+            </div>
+          ) : (
+            <p className="coach-empty">AI 落子后可生成教学讲解，帮助你理解残局技巧和当前思路。</p>
+          )}
+        </section>
+
+        <section className="history-panel">
+          <h2>走法记录</h2>
+          <ol className="history">
+            {game?.history.length ? (
+              game.history.map((item, index) => (
+                <li key={`${item.move.id}-${index}`}>
+                  <span className={`history-side ${item.color}`}>{item.color === "red" ? "红" : "黑"}</span>
+                  {item.move.notation}
+                  {item.reason && <small>{item.reason}</small>}
+                </li>
+              ))
+            ) : (
+              <li>暂无走法。</li>
+            )}
+          </ol>
+        </section>
       </aside>
 
       {game?.status === "ended" && game.winner === "red" && (

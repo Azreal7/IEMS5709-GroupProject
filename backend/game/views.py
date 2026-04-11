@@ -17,7 +17,7 @@ from .engine import (
     serialize_game,
     status_after_move,
 )
-from .llm import choose_ai_move
+from .llm import choose_ai_move, coach_position
 from .models import GameSession
 
 
@@ -79,19 +79,27 @@ def ai_move(request, game_id):
         return error("当前不是黑方回合", 400)
 
     moves = legal_moves(game.board, BLACK)
-    move, reason = choose_ai_move(game.board, moves)
+    move, reason, rag_references = choose_ai_move(game.board, moves, game.history)
     if not move:
         game.status = "ended"
         game.winner = RED
         game.save()
-        return JsonResponse({"game": serialize_game(game), "reason": reason})
+        return JsonResponse({"game": serialize_game(game), "reason": reason, "ragReferences": rag_references})
 
     game.board = apply_move(game.board, move)
     game.turn = other(BLACK)
     game.status, game.winner = status_after_move(game.board, game.turn)
     append_history(game, move, BLACK, "ai", reason)
     game.save()
-    return JsonResponse({"game": serialize_game(game), "move": move, "reason": reason})
+    return JsonResponse({"game": serialize_game(game), "move": move, "reason": reason, "ragReferences": rag_references})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def coach_game(request, game_id):
+    game = get_session(game_id)
+    tips = coach_position(game.board, legal_moves(game.board, game.turn), game.history)
+    return JsonResponse(tips)
 
 
 @csrf_exempt
