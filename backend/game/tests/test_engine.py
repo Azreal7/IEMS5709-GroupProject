@@ -1,6 +1,6 @@
 from django.test import TestCase
 
-from game.engine import BLACK, RED, apply_checked_move, initial_board, legal_moves
+from game.engine import BLACK, ENDGAME_PRESETS, RED, apply_checked_move, in_check, initial_board, legal_moves
 from game.llm import fallback_move, safe_reason
 
 
@@ -75,3 +75,11 @@ class EngineTests(TestCase):
 
         self.assertIn("净交换不占优", reason)
         self.assertIn("反吃", reason)
+
+    def test_endgame_presets_start_from_legal_positions(self):
+        for preset in ENDGAME_PRESETS.values():
+            with self.subTest(preset=preset["id"]):
+                self.assertFalse(in_check(preset["board"], RED))
+                self.assertFalse(in_check(preset["board"], BLACK))
+                self.assertGreater(len(legal_moves(preset["board"], RED)), 0)
+                self.assertGreater(len(legal_moves(preset["board"], BLACK)), 0)

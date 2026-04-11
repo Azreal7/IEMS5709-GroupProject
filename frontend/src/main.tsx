@@ -50,13 +50,23 @@ type Game = {
   legalMoves: Move[];
 };
 
+type Preset = {
+  id: string;
+  name: string;
+  difficulty: "简单" | "普通" | "困难";
+  description: string;
+};
+
 function App() {
   const [game, setGame] = useState<Game | null>(null);
   const [selected, setSelected] = useState<Piece | null>(null);
   const [message, setMessage] = useState("正在创建棋局...");
   const [busy, setBusy] = useState(false);
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [selectedPreset, setSelectedPreset] = useState("standard");
 
   useEffect(() => {
+    void loadPresets();
     void createGame();
   }, []);
 
@@ -71,13 +81,26 @@ function App() {
     setBusy(true);
     setSelected(null);
     try {
-      const next = await request<Game>("/api/games/", { method: "POST" });
+      const next = await request<Game>("/api/games/", {
+        method: "POST",
+        body: JSON.stringify({ preset: selectedPreset }),
+      });
       setGame(next);
-      setMessage("红方先手。");
+      const currentPreset = presets.find((item) => item.id === selectedPreset);
+      setMessage(currentPreset ? `${currentPreset.name}已载入，红方先手。` : "红方先手。");
     } catch (error) {
       setMessage(toMessage(error));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function loadPresets() {
+    try {
+      const result = await request<{ presets: Preset[] }>("/api/presets/", { method: "GET" });
+      setPresets(result.presets);
+    } catch (error) {
+      setMessage(toMessage(error));
     }
   }
 
@@ -146,13 +169,24 @@ function App() {
   }
 
   const winnerText = game?.winner === "red" ? "红方胜" : game?.winner === "black" ? "黑方胜" : "";
+  const humanActive = !busy && game?.status === "playing" && game.turn === "red";
+  const aiActive = busy || (game?.status === "playing" && game.turn === "black");
+  const currentPreset = presets.find((item) => item.id === selectedPreset);
 
   return (
     <main className="app">
       <section className="board-panel">
         <div className="topbar">
-          <div>
+          <div className="title-block">
             <h1>中国象棋</h1>
+            {currentPreset && (
+              <div className="title-preset">
+                <span>{currentPreset.name}</span>
+                <span className={`difficulty difficulty-${toDifficultyClass(currentPreset.difficulty)}`}>
+                  {currentPreset.difficulty}
+                </span>
+              </div>
+            )}
             <p>{game?.status === "ended" ? winnerText : game?.turn === "red" ? "红方回合" : "黑方回合"}</p>
           </div>
           <div className="actions">
@@ -161,38 +195,85 @@ function App() {
           </div>
         </div>
 
-        <div className="board" aria-label="中国象棋棋盘">
-          <div className="grid-lines" aria-hidden="true" />
-          <svg className="palace-lines" viewBox="0 0 8 9" preserveAspectRatio="none" aria-hidden="true">
-            <line x1="3" y1="0" x2="5" y2="2" />
-            <line x1="5" y1="0" x2="3" y2="2" />
-            <line x1="3" y1="7" x2="5" y2="9" />
-            <line x1="5" y1="7" x2="3" y2="9" />
-          </svg>
-          <div className="river">楚河　汉界</div>
-          {rows.map((row) =>
-            cols.map((col) => {
-              const piece = game ? pieceAt(game.board, row, col) : null;
-              const isSelected = selected?.row === row && selected?.col === col;
-              const isTarget = selectedMoves.some((move) => move.to.row === row && move.to.col === col);
-              return (
-                <button
-                  key={`${row}-${col}`}
-                  className={`cell ${isSelected ? "selected" : ""} ${isTarget ? "target" : ""}`}
-                  style={{ "--row": row, "--col": col } as React.CSSProperties}
-                  onClick={() => onCellClick(row, col)}
-                  aria-label={`第 ${row} 行第 ${col} 列`}
-                >
-                  {piece && <span className={`piece ${piece.color}`}>{piece.label}</span>}
-                </button>
-              );
-            }),
-          )}
+        <div className="play-area">
+          <aside className="player-rail" aria-label="对局角色">
+            <section className={`player-card ai ${aiActive ? "active" : ""}`}>
+              <span className="player-badge">黑方</span>
+              <h2>AI 对手</h2>
+              <p>{busy ? "正在思考落子" : game?.status === "ended" ? "本局已结束" : "等待行动"}</p>
+            </section>
+
+            <section className={`player-card human ${humanActive ? "active" : ""}`}>
+              <span className="player-badge">红方</span>
+              <h2>玩家</h2>
+              <p>{humanActive ? "轮到你走棋" : game?.status === "ended" ? "本局已结束" : "等待 AI 落子"}</p>
+            </section>
+          </aside>
+
+          <div className="board-wrap">
+            <div className="board" aria-label="中国象棋棋盘">
+              <div className="grid-lines" aria-hidden="true" />
+              <svg className="palace-lines" viewBox="0 0 8 9" preserveAspectRatio="none" aria-hidden="true">
+                <line x1="3" y1="0" x2="5" y2="2" />
+                <line x1="5" y1="0" x2="3" y2="2" />
+                <line x1="3" y1="7" x2="5" y2="9" />
+                <line x1="5" y1="7" x2="3" y2="9" />
+              </svg>
+              <div className="river">楚河　汉界</div>
+              {rows.map((row) =>
+                cols.map((col) => {
+                  const piece = game ? pieceAt(game.board, row, col) : null;
+                  const isSelected = selected?.row === row && selected?.col === col;
+                  const isTarget = selectedMoves.some((move) => move.to.row === row && move.to.col === col);
+                  return (
+                    <button
+                      key={`${row}-${col}`}
+                      className={`cell ${isSelected ? "selected" : ""} ${isTarget ? "target" : ""}`}
+                      style={{ "--row": row, "--col": col } as React.CSSProperties}
+                      onClick={() => onCellClick(row, col)}
+                      aria-label={`第 ${row} 行第 ${col} 列`}
+                    >
+                      {piece && <span className={`piece ${piece.color}`}>{piece.label}</span>}
+                    </button>
+                  );
+                }),
+              )}
+            </div>
+          </div>
         </div>
         <p className="status">{busy ? "处理中..." : message}</p>
       </section>
 
       <aside className="side-panel">
+        <section className="preset-panel">
+          <h2>残局对战</h2>
+          <label className="preset-label" htmlFor="preset-select">选择局面</label>
+          <select
+            id="preset-select"
+            className="preset-select"
+            value={selectedPreset}
+            onChange={(event) => setSelectedPreset(event.target.value)}
+            disabled={busy}
+          >
+            {presets.map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {preset.name} · {preset.difficulty}
+              </option>
+            ))}
+          </select>
+          {currentPreset && (
+            <div className="preset-meta">
+              <span className={`difficulty difficulty-${toDifficultyClass(currentPreset.difficulty)}`}>
+                {currentPreset.difficulty}
+              </span>
+              <p>{currentPreset.description}</p>
+            </div>
+          )}
+          <button className="preset-button" onClick={createGame} disabled={busy}>
+            按当前选择开局
+          </button>
+        </section>
+
         <h2>走法记录</h2>
         <ol className="history">
           {game?.history.length ? (
@@ -208,6 +289,19 @@ function App() {
           )}
         </ol>
       </aside>
+
+      {game?.status === "ended" && game.winner === "red" && (
+        <div className="result-overlay" role="dialog" aria-modal="true" aria-label="对局胜利提示">
+          <div className="result-card victory">
+            <span className="result-kicker">胜局已定</span>
+            <h2>你赢了</h2>
+            <p>红方成功拿下这盘残局。继续挑战下一局，或者复盘刚才的关键着法。</p>
+            <div className="result-actions">
+              <button onClick={createGame} disabled={busy}>再来一局</button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
@@ -230,6 +324,16 @@ function pieceAt(board: Piece[], row: number, col: number) {
 
 function toMessage(error: unknown) {
   return error instanceof Error ? error.message : "发生未知错误";
+}
+
+function toDifficultyClass(difficulty: Preset["difficulty"]) {
+  if (difficulty === "简单") {
+    return "easy";
+  }
+  if (difficulty === "困难") {
+    return "hard";
+  }
+  return "normal";
 }
 
 createRoot(document.getElementById("root")!).render(<App />);

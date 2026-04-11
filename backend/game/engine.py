@@ -64,6 +64,137 @@ def initial_board():
     return pieces
 
 
+def preset_piece(color, kind, row, col, suffix):
+    return {
+        "id": f"{color[0]}-{kind}-{suffix}",
+        "color": color,
+        "type": kind,
+        "label": PIECE_LABELS[kind][color],
+        "row": row,
+        "col": col,
+    }
+
+
+ENDGAME_PRESETS = {
+    "standard": {
+        "id": "standard",
+        "name": "标准开局",
+        "difficulty": "普通",
+        "description": "完整开局，红方先手，适合常规对局。",
+        "board": initial_board(),
+        "turn": RED,
+    },
+    "rook-break-guards": {
+        "id": "rook-break-guards",
+        "name": "单车例胜双士",
+        "difficulty": "简单",
+        "description": "教材常见基本型，红方单车对黑方双士，练习控将与占位。",
+        "board": [
+            preset_piece(BLACK, "king", 0, 4, "main"),
+            preset_piece(BLACK, "advisor", 0, 3, "left"),
+            preset_piece(BLACK, "advisor", 0, 5, "right"),
+            preset_piece(RED, "king", 9, 3, "main"),
+            preset_piece(RED, "rook", 5, 3, "main"),
+        ],
+        "turn": RED,
+    },
+    "rook-pawn-edge": {
+        "id": "rook-pawn-edge",
+        "name": "车兵巧胜炮士象",
+        "difficulty": "简单",
+        "description": "教材型优势残局，红方车兵对黑方炮、士、双象，适合练习推进与牵制。",
+        "board": [
+            preset_piece(BLACK, "king", 0, 4, "main"),
+            preset_piece(BLACK, "advisor", 0, 5, "right"),
+            preset_piece(BLACK, "elephant", 2, 2, "left"),
+            preset_piece(BLACK, "elephant", 2, 6, "right"),
+            preset_piece(BLACK, "cannon", 2, 4, "main"),
+            preset_piece(RED, "king", 9, 3, "main"),
+            preset_piece(RED, "rook", 5, 2, "main"),
+            preset_piece(RED, "soldier", 4, 4, "main"),
+        ],
+        "turn": RED,
+    },
+    "horse-cannon-net": {
+        "id": "horse-cannon-net",
+        "name": "马炮例胜士象全",
+        "difficulty": "普通",
+        "description": "教材常见攻杀型残局，红方马炮对黑方士象全，强调配合与卡位。",
+        "board": [
+            preset_piece(BLACK, "king", 0, 4, "main"),
+            preset_piece(BLACK, "advisor", 0, 3, "left"),
+            preset_piece(BLACK, "advisor", 0, 5, "right"),
+            preset_piece(BLACK, "elephant", 2, 2, "left"),
+            preset_piece(BLACK, "elephant", 2, 6, "right"),
+            preset_piece(RED, "king", 9, 3, "main"),
+            preset_piece(RED, "horse", 6, 3, "main"),
+            preset_piece(RED, "cannon", 7, 5, "main"),
+        ],
+        "turn": RED,
+    },
+    "double-soldier-river": {
+        "id": "double-soldier-river",
+        "name": "双兵巧胜双士",
+        "difficulty": "普通",
+        "description": "教材基本型，红方双兵对黑方双士，重点在于兵形协同与限制将位。",
+        "board": [
+            preset_piece(BLACK, "king", 0, 4, "main"),
+            preset_piece(BLACK, "advisor", 0, 3, "left"),
+            preset_piece(BLACK, "advisor", 0, 5, "right"),
+            preset_piece(RED, "king", 9, 3, "main"),
+            preset_piece(RED, "soldier", 4, 4, "left"),
+            preset_piece(RED, "soldier", 4, 6, "right"),
+        ],
+        "turn": RED,
+    },
+    "rook-horse-cold": {
+        "id": "rook-horse-cold",
+        "name": "炮仕例胜双士",
+        "difficulty": "困难",
+        "description": "传统教材中的细腻胜法，红方炮双仕对黑方双士，重在冷着与等着手法。",
+        "board": [
+            preset_piece(BLACK, "king", 0, 4, "main"),
+            preset_piece(BLACK, "advisor", 0, 3, "left"),
+            preset_piece(BLACK, "advisor", 0, 5, "right"),
+            preset_piece(RED, "king", 9, 4, "main"),
+            preset_piece(RED, "advisor", 9, 3, "left"),
+            preset_piece(RED, "advisor", 9, 5, "right"),
+            preset_piece(RED, "cannon", 7, 4, "main"),
+        ],
+        "turn": RED,
+    },
+}
+
+
+def create_game_state(preset_id="standard"):
+    preset = ENDGAME_PRESETS.get(preset_id) or ENDGAME_PRESETS["standard"]
+    return {
+        "board": deepcopy(preset["board"]),
+        "turn": preset["turn"],
+        "status": "playing",
+        "winner": "",
+        "history": [],
+        "preset": {
+            "id": preset["id"],
+            "name": preset["name"],
+            "difficulty": preset["difficulty"],
+            "description": preset["description"],
+        },
+    }
+
+
+def list_presets():
+    return [
+        {
+            "id": preset["id"],
+            "name": preset["name"],
+            "difficulty": preset["difficulty"],
+            "description": preset["description"],
+        }
+        for preset in ENDGAME_PRESETS.values()
+    ]
+
+
 def serialize_game(game):
     return {
         "id": game.id,
