@@ -11,6 +11,7 @@ from .engine import (
     apply_checked_move,
     apply_move,
     create_game_state,
+    initial_board,
     legal_moves,
     list_presets,
     other,

@@ -372,9 +372,17 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
     headers: { "Content-Type": "application/json" },
     ...init,
   });
-  const data = await response.json();
+  const contentType = response.headers.get("content-type") ?? "";
+  const isJson = contentType.includes("application/json");
+  const data = isJson ? await response.json() : null;
   if (!response.ok) {
-    throw new Error(data.error ?? "请求失败");
+    if (data && typeof data === "object" && "error" in data && typeof data.error === "string") {
+      throw new Error(data.error);
+    }
+    throw new Error(isJson ? "请求失败" : "服务器返回了非 JSON 响应，请检查后端服务是否正常");
+  }
+  if (!isJson) {
+    throw new Error("接口返回格式错误");
   }
   return data as T;
 }
